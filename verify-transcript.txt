@@ -1,0 +1,31 @@
+# Verification of lncr-support.patch against pristine upstream ElectrumX
+# Every timestamp carries its own offset. Commands and their real output follow.
+# Host: vmi3080415   Date: 2026-12-02T18:55:43-0800 local / 2026-12-03T02:55:43Z UTC
+# PATCH_SRC below is the path where this patch file lives on the machine that ran this.
+
+$ git clone https://github.com/spesmilo/electrumx ex-verify2 && cd ex-verify2
+
+$ git checkout b267f3c && git rev-parse HEAD
+b267f3c5ff72f5645bfb40f1da1b7508bf7a6883
+
+$ cp /root/.hermes/cache/scratch/lnc-research/electrumx-lnc/lncr-support.patch ./lncr-support.patch
+-rw-r--r-- 1 root root 19967 Dec  2 18:55 lncr-support.patch
+
+$ git apply --check lncr-support.patch && echo OK
+OK: patch applies cleanly
+
+$ git apply lncr-support.patch && git status --short
+ M src/electrumx/lib/coins.py
+?? lncr-support.patch
+?? tests/blocks/lncr_mainnet_888.json
+?? tests/lncr_testnet_capture.txt
+?? tests/lncr_vectors.json
+?? tests/test_lncr_coin.py
+
+$ python3 -m venv venv && ./venv/bin/pip install -q -e ".[leveldb]" pytest pytest-asyncio
+
+
+$ DB_ENGINE=leveldb ./venv/bin/python -m pytest tests/test_lncr_coin.py -q
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+..................                                                       [100%]
+18 passed in 0.48s
