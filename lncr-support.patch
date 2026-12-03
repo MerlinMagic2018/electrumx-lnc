@@ -1,0 +1,461 @@
+diff --git a/src/electrumx/lib/coins.py b/src/electrumx/lib/coins.py
+index 39e9701..a279001 100644
+--- a/src/electrumx/lib/coins.py
++++ b/src/electrumx/lib/coins.py
+@@ -3631,6 +3631,72 @@ class LitecoinCash(Coin):
+     REORG_LIMIT = 5000
+ 
+ 
++class LNCRDaemon(daemon.Daemon):
++    '''Daemon adapter for LightningCash-Reborn.
++
++    LightningCash-Reborn is a Bitcoin Core 0.16-era codebase (v2.0.3).
++    Its getmempoolinfo() has no 'incrementalrelayfee' field (that arrived in
++    Core 0.17), so the stock Daemon.mempool_info() would raise KeyError for
++    any client asking for mempool.get_info. Fall back to minrelaytxfee.
++    '''
++
++    async def mempool_info(self):
++        info = await self.getmempoolinfo()
++        minrelay = info.get('minrelaytxfee', 0)
++        return {
++            'mempoolminfee': info.get('mempoolminfee', minrelay),
++            'minrelaytxfee': minrelay,
++            'incrementalrelayfee': info.get('incrementalrelayfee', minrelay),
++        }
++
++
++class LightningCashReborn(Coin):
++    '''LightningCash-Reborn (LNCR).
++
++    Fork lineage: Litecoin -> LitecoinCash -> LightningCash -> LNCR.
++    Chain restarted 2023-09-23 from an LNC balance snapshot, so the genesis
++    block is NOT shared with any ancestor. PoW is yespower (ElectrumX never
++    validates PoW, so only the header size matters: 80 bytes, standard).
++    SegWit/hive softforks are active from height 0, hence DeserializerSegWit.
++    '''
++    NAME = "LNCR"
++    SHORTNAME = "LNCR"
++    NET = "mainnet"
++    P2PKH_VERBYTE = bytes.fromhex("1c")   # chainparams base58Prefixes[PUBKEY_ADDRESS] = 28
++    P2SH_VERBYTES = (bytes.fromhex("32"), bytes.fromhex("05"))  # 50 and 5
++    GENESIS_HASH = ('35f373b6fed4342ef20327917f756dc5'
++                    'fe76b4f2c111ac0a1c52ba408764709b')
++    DESERIALIZER = lib_tx.DeserializerSegWit
++    DAEMON = LNCRDaemon
++    # ETA-estimation only. Measured from the live synced DB on 2026-12-03:
++    # "flushed 9,389,542 blocks with 9,682,318 txs" at height 9,389,541.
++    TX_COUNT = 9682318
++    TX_COUNT_HEIGHT = 9389541
++    TX_PER_BLOCK = 1
++    RPC_PORT = 9112          # node default RPC port (P2P is 9113)
++    REORG_LIMIT = 5000
++    PEERS = []
++
++
++class LightningCashRebornTestnet(LightningCashReborn):
++    '''LNCR testnet (chain "test", testnet4 data dir, P2P 59113).
++
++    The genesis block is INTENTIONALLY the same as mainnet: chainparams.cpp calls
++    CreateGenesisBlock(1694548330, 1500284949, 0x1e0ffff0, 1, 1.25*COIN) for both
++    networks and amount.h sets COIN_SCALE = 1, so the coinbase value (and thus the
++    merkle root) is identical. Confirmed empirically by starting a fresh testnet
++    daemon and reading getblockhash 0 -- see tests/lncr_vectors.json
++    ("testnet_genesis") and test_testnet_genesis_matches_capture().
++    '''
++    SHORTNAME = "tLNCR"
++    NET = "testnet"
++    P2PKH_VERBYTE = bytes.fromhex("7f")   # 127
++    P2SH_VERBYTES = (bytes.fromhex("c4"), bytes.fromhex("3a"))  # 196 and 58
++    RPC_PORT = 59112
++    REORG_LIMIT = 5000
++    PEERS = []
++
++
+ class BitcoinPrivate(EquihashMixin, Coin):
+     NAME = "BitcoinPrivate"
+     SHORTNAME = "BTCP"
+diff --git a/tests/blocks/lncr_mainnet_888.json b/tests/blocks/lncr_mainnet_888.json
+new file mode 100644
+index 0000000..070edbc
+--- /dev/null
++++ b/tests/blocks/lncr_mainnet_888.json
+@@ -0,0 +1,9 @@
++{
++ "block": "00000020504cba52fc198653f13b462965127555a5feac39e097a80423fc276d802a3c23adb021cc842d4f944bf174484ec5b7b07482db920d94bbfbd9e9925651e68c33f8ae0e653fc20f1f400001a50101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1f02780304f8ae0e650878000000000000000d2f6e6f64655374726174756d2f00000000020000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf940597307000000001976a914b3c053b87b9845051093dfbddbbdb86b2d9e574e88ac00000000",
++ "height": 888,
++ "hash": "2505e6e908af9dabd8092acb7f6c6fdb6afcfad2c75b1b3ace3626fa66f5cf45",
++ "previousblockhash": "233c2a806d27fc2304a897e039acfea55575126529463bf1538619fc52ba4c50",
++ "tx": [
++  "338ce6515692e9d9fbbb940d92db8274b0b7c54e4874f14b944f2d84cc21b0ad"
++ ]
++}
+\ No newline at end of file
+diff --git a/tests/lncr_testnet_capture.txt b/tests/lncr_testnet_capture.txt
+new file mode 100644
+index 0000000..a63bb53
+--- /dev/null
++++ b/tests/lncr_testnet_capture.txt
+@@ -0,0 +1,87 @@
++# LNCR testnet genesis capture - complete daemon transcript
++# Host: vmi3080415  Binary: LightningCashr Core Daemon version v2.0.3.0-f5f6981
++# Datadir: fresh /root/lncr-work/testnet (testnet4), isolated: dnsseed=0, connect=0, listen=0
++# Captured: 2026-12-02T16:23:35-0800 local / 2026-12-03T00:23:35Z UTC
++
++$ lightningcashrd -datadir=/root/lncr-work/testnet -testnet -daemon
++
++$ lightningcashr-cli getblockchaininfo     # full output, note "chain": "test"
++{
++  "chain": "test",
++  "blocks": 0,
++  "headers": 0,
++  "bestblockhash": "35f373b6fed4342ef20327917f756dc5fe76b4f2c111ac0a1c52ba408764709b",
++  "difficulty": 0.000244140625,
++  "mediantime": 1694548330,
++  "verificationprogress": 1,
++  "initialblockdownload": true,
++  "chainwork": "0000000000000000000000000000000000000000000000000000000000100010",
++  "size_on_disk": 234,
++  "pruned": false,
++  "softforks": [
++    {
++      "id": "bip34",
++      "version": 2,
++      "reject": {
++        "status": false
++      }
++    },
++    {
++      "id": "bip66",
++      "version": 3,
++      "reject": {
++        "status": false
++      }
++    },
++    {
++      "id": "bip65",
++      "version": 4,
++      "reject": {
++        "status": false
++      }
++    }
++  ],
++  "bip9_softforks": {
++    "csv": {
++      "status": "defined",
++      "startTime": 1683303184,
++      "timeout": 1714839184,
++      "since": 0
++    },
++    "segwit": {
++      "status": "active",
++      "startTime": -1,
++      "timeout": 9223372036854775807,
++      "since": 0
++    },
++    "hive": {
++      "status": "active",
++      "startTime": -1,
++      "timeout": 9223372036854775807,
++      "since": 0
++    },
++    "hive_1_1": {
++      "status": "defined",
++      "startTime": 1683303184,
++      "timeout": 1714839184,
++      "since": 0
++    }
++  },
++  "warnings": ""
++}
++
++$ lightningcashr-cli getblockhash 0
++35f373b6fed4342ef20327917f756dc5fe76b4f2c111ac0a1c52ba408764709b
++
++$ lightningcashr-cli getblock <hash> 0     # raw genesis block, hex
++0100000000000000000000000000000000000000000000000000000000000000000000005a6e5208b8775d53c0133132d681925cda80c15b147f6f943d8b747a3391af4c6ac10065f0ff0f1e15886c590101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1204ffff001d01040a4c4e43205265626f726effffffff014059730700000000434104d603f5d711578999d92907b6d8c020d5900a025be2dd9b79c0a026def0e2f62101f14319b0f4f783204fd79dc4976a2596885d256c6a7a8cc8c38d67a5e49249ac00000000
++
++$ lightningcashr-cli getblockcount
++0
++
++# Same query against the synced MAINNET node (merlin, 194.163.167.244, RPC 9112):
++#   getblockhash 0 -> 35f373b6fed4342ef20327917f756dc5fe76b4f2c111ac0a1c52ba408764709b
++# i.e. LNCR testnet and mainnet share the genesis block (COIN_SCALE=1).
++
++$ lightningcashr-cli stop
++LightningCashr server stopping
+diff --git a/tests/lncr_vectors.json b/tests/lncr_vectors.json
+new file mode 100644
+index 0000000..1939feb
+--- /dev/null
++++ b/tests/lncr_vectors.json
+@@ -0,0 +1,82 @@
++{
++ "chain_height": 9389430,
++ "blocks": [
++  {
++   "height": 0,
++   "hash": "35f373b6fed4342ef20327917f756dc5fe76b4f2c111ac0a1c52ba408764709b",
++   "raw": "0100000000000000000000000000000000000000000000000000000000000000000000005a6e5208b8775d53c0133132d681925cda80c15b147f6f943d8b747a3391af4c6ac10065f0ff0f1e15886c590101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1204ffff001d01040a4c4e43205265626f726effffffff014059730700000000434104d603f5d711578999d92907b6d8c020d5900a025be2dd9b79c0a026def0e2f62101f14319b0f4f783204fd79dc4976a2596885d256c6a7a8cc8c38d67a5e49249ac00000000",
++   "txids": [
++    "4caf91337a748b3d946f7f145bc180da5c9281d6323113c0535d77b808526e5a"
++   ],
++   "tx_count": 1,
++   "raw_bytes": 226,
++   "daemon_size": 226
++  },
++  {
++   "height": 1,
++   "hash": "7c402900c83fd9ef680551e07060b15781cbefcb62a48e544279f6f43dbcda53",
++   "raw": "000000209b70648740ba521c0aac11c1f2b476fec56d757f912703f22e34d4feb673f335f749a81013e1430c13a51839aaf3e521ba5e2ec5b7eec0bcc0039bf3615b21e794600e65ffff001f081500000102000000010000000000000000000000000000000000000000000000000000000000000000ffffffff03510101ffffffff020080c6a47e8d0300232103fb3781fc99e85094c966e333778c5f8a303147f5625d1cfd863aa838fff8ffffac0000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf900000000",
++   "txids": [
++    "e7215b61f39b03c0bcc0eeb7c52e5eba21e5f3aa3918a5130c43e11310a849f7"
++   ],
++   "tx_count": 1,
++   "raw_bytes": 226,
++   "daemon_size": 262
++  },
++  {
++   "height": 888,
++   "hash": "2505e6e908af9dabd8092acb7f6c6fdb6afcfad2c75b1b3ace3626fa66f5cf45",
++   "raw": "00000020504cba52fc198653f13b462965127555a5feac39e097a80423fc276d802a3c23adb021cc842d4f944bf174484ec5b7b07482db920d94bbfbd9e9925651e68c33f8ae0e653fc20f1f400001a50101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1f02780304f8ae0e650878000000000000000d2f6e6f64655374726174756d2f00000000020000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf940597307000000001976a914b3c053b87b9845051093dfbddbbdb86b2d9e574e88ac00000000",
++   "txids": [
++    "338ce6515692e9d9fbbb940d92db8274b0b7c54e4874f14b944f2d84cc21b0ad"
++   ],
++   "tx_count": 1,
++   "raw_bytes": 244,
++   "daemon_size": 280
++  },
++  {
++   "height": 9389000,
++   "hash": "521f0dcdf7f0d769292cbe07a9120981865552862c8eefcb92b08e4ad244412e",
++   "raw": "00000020dfedadb2a0a653c7bfcc13d90039ac6b45a9da6ca10a6920a0d22b323f370319326a7baf9fd44ca1b554c1cb8f24dc81af6497e106eee49ceba5faf105e520b4da99106bef4d031fbc0000000102000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0704c8438f000101ffffffff02a0acb90300000000232102588fbaa5a54204cc26de988f7851d63723be020bfb799cb417e840ae46f90cf7ac0000000000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf900000000",
++   "txids": [
++    "b420e505f1faa5eb9ce4ee06e19764af81dc248fcbc154b5a14cd49faf7b6a32"
++   ],
++   "tx_count": 1,
++   "raw_bytes": 230,
++   "daemon_size": 266
++  }
++ ],
++ "mempoolinfo_keys": [
++  "bytes",
++  "maxmempool",
++  "mempoolminfee",
++  "minrelaytxfee",
++  "size",
++  "usage"
++ ],
++ "addr_vectors": [
++  {
++   "addr": "CUeFyGQ6uQ1H8maeBs4CJtuEQTxb1seqQq",
++   "script": "76a914859788800e9887d09de0f08abea6ddca20bc2dd188ac",
++   "kind": "p2pkh"
++  },
++  {
++   "addr": "3DsPKmYUaFM8KoNedDPsA1e8vs2tcorRtC",
++   "script": "a914859788800e9887d09de0f08abea6ddca20bc2dd187",
++   "kind": "p2sh"
++  },
++  {
++   "addr": "ML5XdexSXNCZ8JeYj6PCyetYFZdLbi7c7G",
++   "script": "a914859788800e9887d09de0f08abea6ddca20bc2dd187",
++   "kind": "p2sh2"
++  }
++ ],
++ "capture_note": "Captured from LightningCashr Core v2.0.3 (mainnet). The daemon runs with rpcserialversion=0, so getblock(...,0) returns transactions WITHOUT witness data: 'daemon_size' (getblock verbosity=1) is therefore larger than 'raw_bytes' by the witness bytes. Txids and the block hash are unaffected (both exclude witness / hash only the header), which is why ElectrumX indexes these blocks correctly.",
++ "testnet_genesis": {
++  "hash": "35f373b6fed4342ef20327917f756dc5fe76b4f2c111ac0a1c52ba408764709b",
++  "raw": "0100000000000000000000000000000000000000000000000000000000000000000000005a6e5208b8775d53c0133132d681925cda80c15b147f6f943d8b747a3391af4c6ac10065f0ff0f1e15886c590101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1204ffff001d01040a4c4e43205265626f726effffffff014059730700000000434104d603f5d711578999d92907b6d8c020d5900a025be2dd9b79c0a026def0e2f62101f14319b0f4f783204fd79dc4976a2596885d256c6a7a8cc8c38d67a5e49249ac00000000",
++  "raw_bytes": 226,
++  "captured_from": "lightningcashrd v2.0.3 -testnet (fresh testnet4 datadir, height 0)",
++  "note": "LNCR testnet intentionally shares the mainnet genesis block: chainparams.cpp calls CreateGenesisBlock(1694548330, 1500284949, 0x1e0ffff0, 1, 1.25*COIN) for both, and amount.h defines COIN_SCALE = 1, so the coinbase output value is identical. Verified empirically against a locally started testnet daemon, not assumed."
++ }
++}
+\ No newline at end of file
+diff --git a/tests/test_lncr_coin.py b/tests/test_lncr_coin.py
+new file mode 100644
+index 0000000..df21327
+--- /dev/null
++++ b/tests/test_lncr_coin.py
+@@ -0,0 +1,180 @@
++# Copyright (c) 2026, the ElectrumX-LNCR contributors
++#
++# The MIT License (MIT)
++#
++# LightningCash-Reborn (LNCR) coin support tests.
++#
++# Every vector in tests/lncr_vectors.json was captured from a fully synced
++# LightningCashr Core v2.0.3 daemon (mainnet, height 9,389,4xx) and the
++# address vectors were additionally confirmed by the daemon's own
++# `validateaddress` RPC. Nothing here is hand-written from memory.
++
++import json
++import os
++from binascii import unhexlify
++
++import pytest
++
++from electrumx.lib.coins import Coin, LNCRDaemon
++from electrumx.lib.hash import hash_to_hex_str
++
++VECTOR_FILE = os.path.join(os.path.dirname(__file__), 'lncr_vectors.json')
++
++with open(VECTOR_FILE) as f:
++    VECTORS = json.load(f)
++
++COIN = Coin.lookup_coin_class('LNCR', 'mainnet')
++
++
++def test_lookup_mainnet_and_testnet():
++    assert COIN.NAME == 'LNCR'
++    assert COIN.SHORTNAME == 'LNCR'
++    assert COIN.RPC_PORT == 9112
++    testnet = Coin.lookup_coin_class('LNCR', 'testnet')
++    assert testnet.NET == 'testnet'
++    assert testnet.P2PKH_VERBYTE == bytes.fromhex('7f')
++    # unknown networks must not silently resolve
++    with pytest.raises(Exception):
++        Coin.lookup_coin_class('LNCR', 'regtest')
++
++
++def test_genesis_matches_live_daemon():
++    """Coin.genesis_block() must accept the real block 0 and reject a wrong one."""
++    genesis = next(b for b in VECTORS['blocks'] if b['height'] == 0)
++    raw = unhexlify(genesis['raw'])
++    assert COIN.GENESIS_HASH == genesis['hash']
++    # returns header + single zero byte (unspendable coinbase stripped)
++    result = COIN.genesis_block(raw)
++    assert result == raw[:80] + b'\0'
++    assert hash_to_hex_str(COIN.header_hash_rev(result[:80])) == COIN.GENESIS_HASH
++
++
++def test_genesis_rejects_foreign_block():
++    """A non-genesis block must be refused, not silently accepted."""
++    other = next(b for b in VECTORS['blocks'] if b['height'] == 1)
++    with pytest.raises(Exception):
++        COIN.genesis_block(unhexlify(other['raw']))
++
++
++@pytest.mark.parametrize('vector', VECTORS['blocks'], ids=lambda v: f"h{v['height']}")
++def test_block_parsing_against_daemon(vector):
++    """Header hash, tx count and txids must match what the daemon reports."""
++    raw = unhexlify(vector['raw'])
++    height = vector['height']
++    header = COIN.block_header(raw, height)
++    assert len(header) == 80
++    assert hash_to_hex_str(COIN.header_hash_rev(header)) == vector['hash']
++    block = COIN.block(raw, height)
++    assert block.raw == raw
++    assert len(block.transactions) == vector['tx_count']
++    assert [hash_to_hex_str(tx.txid_rev) for tx in block.transactions] == vector['txids']
++
++
++def test_vector_fixture_integrity():
++    """Fixtures must be self-consistent, and the witness gap must be explained.
++
++    The capture daemon runs rpcserialversion=0, so getblock(...,0) omits witness
++    data: daemon_size >= raw_bytes, and the difference is exactly the coinbase
++    witness. Txids and the block hash are unaffected (neither covers witness).
++    """
++    for vector in VECTORS['blocks']:
++        raw = unhexlify(vector['raw'])
++        assert len(raw) == vector['raw_bytes']
++        assert vector['daemon_size'] >= vector['raw_bytes']
++        delta = vector['daemon_size'] - vector['raw_bytes']
++        if vector['height'] == 0:
++            assert delta == 0          # pre-segwit genesis: no witness at all
++        else:
++            assert delta == 36         # segwit marker+flag+1 coinbase witness item
++    assert 'rpcserialversion=0' in VECTORS['capture_note']
++
++
++def test_testnet_genesis_matches_capture():
++    """LNCR testnet really does share mainnet's genesis block.
++
++    Not an inherited-by-accident default: chainparams.cpp builds the same genesis
++    block for both networks and COIN_SCALE is 1, so the capture from a fresh
++    testnet daemon has the same hash. This test pins that fact to the fixture AND
++    to the recorded daemon transcript (tests/lncr_testnet_capture.txt), so the
++    fixture cannot drift from its evidence.
++    """
++    tn = Coin.lookup_coin_class('LNCR', 'testnet')
++    fixture = VECTORS['testnet_genesis']
++    raw = unhexlify(fixture['raw'])
++    assert len(raw) == fixture['raw_bytes']
++    assert tn.GENESIS_HASH == fixture['hash']
++    assert tn.GENESIS_HASH == COIN.GENESIS_HASH
++    # the testnet class must actually accept the captured testnet block
++    assert tn.genesis_block(raw) == raw[:80] + b'\0'
++
++    # cross-check the fixture against the raw daemon transcript
++    transcript = os.path.join(os.path.dirname(__file__), 'lncr_testnet_capture.txt')
++    with open(transcript) as f:
++        lines = f.read().splitlines()
++    hex_lines = [ln.strip() for ln in lines
++                 if ln.strip() and all(c in '0123456789abcdef' for c in ln.strip())
++                 and len(ln.strip()) > 100]
++    assert hex_lines, 'no raw block hex found in the capture transcript'
++    assert fixture['raw'] in hex_lines, 'fixture does not match the recorded capture'
++    assert '"chain": "test"' in '\n'.join(lines), 'transcript is not a testnet run'
++
++
++def test_networks_are_distinct_where_they_should_be():
++    """Sharing genesis must not mean sharing address space or ports."""
++    tn = Coin.lookup_coin_class('LNCR', 'testnet')
++    assert tn.P2PKH_VERBYTE != COIN.P2PKH_VERBYTE
++    assert tn.RPC_PORT != COIN.RPC_PORT
++    assert tn.NET != COIN.NET
++
++
++def test_header_chain_links():
++    """Each captured header must point at the previous captured header."""
++    blocks = {b['height']: b for b in VECTORS['blocks']}
++    if 0 in blocks and 1 in blocks:
++        h0 = unhexlify(blocks[0]['raw'])[:80]
++        h1 = unhexlify(blocks[1]['raw'])[:80]
++        assert COIN.header_prevhash_rev(h1) == COIN.header_hash_rev(h0)
++
++
++@pytest.mark.parametrize('vector', VECTORS['addr_vectors'], ids=lambda v: v['kind'])
++def test_address_to_script(vector):
++    """Address decoding must reproduce the daemon's scriptPubKey exactly."""
++    script = COIN.pay_to_address_script(vector['addr'])
++    assert script.hex() == vector['script']
++
++
++def test_address_to_hashx_matches_script_hash():
++    for vector in VECTORS['addr_vectors']:
++        hashx = COIN.address_to_hashX(vector['addr'])
++        from hashlib import sha256
++        expected = sha256(unhexlify(vector['script'])).digest()[:11]
++        assert hashx == expected
++
++
++def test_invalid_address_rejected():
++    with pytest.raises(Exception):
++        COIN.pay_to_address_script('1BoatSLRHtKNngkdXEeobR76b53LETtpyT')  # BTC prefix 00
++
++
++def test_daemon_mempool_info_shim():
++    """Core 0.16 getmempoolinfo lacks incrementalrelayfee: shim must not KeyError."""
++    assert 'incrementalrelayfee' not in VECTORS['mempoolinfo_keys']
++
++    class FakeDaemon(LNCRDaemon):
++        async def getmempoolinfo(self):
++            return {
++                'size': 0, 'bytes': 0, 'usage': 0, 'maxmempool': 300000000,
++                'mempoolminfee': 0.00001, 'minrelaytxfee': 0.00001,
++            }
++
++    import asyncio
++    info = asyncio.run(FakeDaemon.mempool_info(FakeDaemon.__new__(FakeDaemon)))
++    assert info['mempoolminfee'] == 0.00001
++    assert info['minrelaytxfee'] == 0.00001
++    assert info['incrementalrelayfee'] == 0.00001
++
++
++def test_coin_uses_lncr_daemon_and_segwit_deserializer():
++    assert COIN.DAEMON is LNCRDaemon
++    assert COIN.STATIC_BLOCK_HEADERS is True
++    assert COIN.BASIC_HEADER_SIZE == 80

@@ -19,6 +19,15 @@ Documentation
 See `readthedocs <https://electrumx.readthedocs.io/>`_.
 
 
+Running on a modern OS (Ubuntu 22.04 / 24.04)
+=============================================
+
+This fork pins Python 3.6/3.7 and 2018-era dependencies, so it cannot be
+installed on current Ubuntu releases. See `MODERN-SETUP.md <MODERN-SETUP.md>`_
+for how to run an LNCR Electrum server on modern ElectrumX (protocol 1.4-1.7,
+Electrum 4.x compatible) instead.
+
+
 **Neil Booth**  kyuupichan@gmail.com  https://github.com/kyuupichan
 
 
